@@ -3,7 +3,9 @@ package _115_open
 import (
 	"context"
 	"fmt"
+	"time"
 
+	sdk "github.com/OpenListTeam/115-sdk-go"
 	_115_open "github.com/OpenListTeam/OpenList/v4/drivers/115_open"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
@@ -107,6 +109,16 @@ func (o *Open115) Status(task *tool.DownloadTask) (*tool.Status, error) {
 		return nil, err
 	}
 
+	return offlineTaskStatus(tasks.Tasks, task.GID, task.GetStartTime(), time.Now()), nil
+}
+
+// newTaskGracePeriod is how long a task may be missing from the 115 offline
+// task list after it was added. The list does not always include a task right
+// after AddOfflineTaskURIs returns, so a missing task is not reported as
+// deleted until this period has passed.
+const newTaskGracePeriod = time.Minute
+
+func offlineTaskStatus(tasks []sdk.OfflineTask, gid string, startTime *time.Time, now time.Time) *tool.Status {
 	s := &tool.Status{
 		Progress:  0,
 		NewGID:    "",
@@ -115,8 +127,8 @@ func (o *Open115) Status(task *tool.DownloadTask) (*tool.Status, error) {
 		Err:       nil,
 	}
 
-	for _, t := range tasks.Tasks {
-		if t.InfoHash == task.GID {
+	for _, t := range tasks {
+		if t.InfoHash == gid {
 			s.Progress = float64(t.PercentDone)
 			s.Status = t.GetStatus()
 			s.Completed = t.IsDone()
@@ -124,11 +136,16 @@ func (o *Open115) Status(task *tool.DownloadTask) (*tool.Status, error) {
 			if t.IsFailed() {
 				s.Err = fmt.Errorf("%s", t.GetStatus())
 			}
-			return s, nil
+			return s
 		}
 	}
+
+	if startTime != nil && now.Sub(*startTime) < newTaskGracePeriod {
+		s.Status = "waiting for the task to appear in the 115 offline task list"
+		return s
+	}
 	s.Err = fmt.Errorf("the task has been deleted")
-	return nil, nil
+	return s
 }
 
 var _ tool.Tool = (*Open115)(nil)

@@ -71,11 +71,23 @@ func (d *Open115) singleUpload(ctx context.Context, tempF model.File, tokenResp 
 // 	} `json:"data"`
 // }
 
+// isExpiredCredentialError reports whether OSS rejected a request because the
+// temporary STS credentials are no longer valid. Besides SecurityTokenExpired,
+// OSS can answer InvalidAccessKeyId once a temporary AccessKeyId has expired.
+func isExpiredCredentialError(err error) bool {
+	var serviceErr oss.ServiceError
+	if !errors.As(err, &serviceErr) {
+		return false
+	}
+	return serviceErr.Code == "SecurityTokenExpired" || serviceErr.Code == "InvalidAccessKeyId"
+}
+
 // retryExpiredToken retries only the rejected OSS operation, preserving the upload ID.
+// Credentials are refreshed at most once; if the retried operation still fails,
+// its error is returned.
 func retryExpiredToken(refresh func() error, operation func() error) error {
 	err := operation()
-	var serviceErr oss.ServiceError
-	if !errors.As(err, &serviceErr) || serviceErr.Code != "SecurityTokenExpired" {
+	if !isExpiredCredentialError(err) {
 		return err
 	}
 	if err := refresh(); err != nil {
